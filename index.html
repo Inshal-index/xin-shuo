@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="style.css">
+    <title>Student attendance</title>
+</head>
+<body>
+    <main class="sheet">
+        <header class="page-header">
+            <div class="heading">
+                <h1>Student attendance</h1>
+                <p id="schedule-status" aria-live="polite">Loading the weekly lecture schedule…</p>
+            </div>
+            <div class="grid-actions" aria-label="Sheet controls">
+                <button class="action-button" id="add-row" type="button">+ Student</button>
+                <button class="action-button" id="remove-row" type="button" title="Remove last student">− Student</button>
+                <button class="action-button" id="add-column" type="button">+ Column</button>
+                <button class="action-button" id="remove-column" type="button" title="Remove last added column">− Column</button>
+                <button class="action-button" id="refresh-schedule" type="button">Refresh lectures</button>
+                <button class="action-button save-button" id="save-sheet" type="button">Save .xlsx</button>
+            </div>
+        </header>
+
+        <section class="grid-container" aria-label="Student attendance sheet">
+            <table class="grid" aria-label="Editable student attendance grid">
+                <thead id="grid-header"></thead>
+                <tbody id="grid-body"></tbody>
+            </table>
+        </section>
+
+        <footer class="page-footer">
+            <section class="attendance-summary" aria-labelledby="attendance-summary-title">
+                <div class="attendance-summary-heading">
+                    <h2 id="attendance-summary-title">Attendance totals</h2>
+                    <span>Counts by lecture entry</span>
+                </div>
+                <dl class="attendance-summary-list">
+                    <div class="attendance-summary-item summary-present">
+                        <dt>Present</dt>
+                        <dd id="count-present">0</dd>
+                    </div>
+                    <div class="attendance-summary-item summary-late">
+                        <dt>Late</dt>
+                        <dd id="count-late">0</dd>
+                    </div>
+                    <div class="attendance-summary-item summary-absent">
+                        <dt>Absent</dt>
+                        <dd id="count-absent">0</dd>
+                    </div>
+                    <div class="attendance-summary-item summary-leave">
+                        <dt>On leave</dt>
+                        <dd id="count-leave">0</dd>
+                    </div>
+                </dl>
+            </section>
+            <div class="footer-meta">
+                <div class="footer-status">
+                    <span id="grid-count">3 columns · 17 students</span>
+                    <span id="save-status" aria-live="polite"></span>
+                </div>
+                <a href="https://inshal-index.github.io/schedule/index.html" target="_blank" rel="noopener noreferrer">Schedule source</a>
+            </div>
+        </footer>
+    </main>
+    <script src="app.js"></script>
+</body>
+</html>
