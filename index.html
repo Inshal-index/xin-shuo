@@ -14,12 +14,9 @@
                 <p id="schedule-status" aria-live="polite">Loading the weekly lecture schedule…</p>
             </div>
             <div class="grid-actions" aria-label="Sheet controls">
-                <button class="action-button" id="add-row" type="button">+ Student</button>
-                <button class="action-button" id="remove-row" type="button" title="Remove last student">− Student</button>
-                <button class="action-button" id="add-column" type="button">+ Column</button>
-                <button class="action-button" id="remove-column" type="button" title="Remove last added column">− Column</button>
+                <button class="action-button" id="end-day" type="button" disabled>End the day</button>
                 <button class="action-button" id="refresh-schedule" type="button">Refresh lectures</button>
-                <button class="action-button save-button" id="save-sheet" type="button">Save .xlsx</button>
+                <button class="action-button save-button" id="save-sheet" type="button">Download weekly .xlsx</button>
             </div>
         </header>
 
@@ -60,7 +57,10 @@
                     <span id="grid-count">3 columns · 17 students</span>
                     <span id="save-status" aria-live="polite"></span>
                 </div>
-                <a href="https://inshal-index.github.io/schedule/index.html" target="_blank" rel="noopener noreferrer">Schedule source</a>
+                <div class="footer-links">
+                    <span class="copyright">&copy; 2025 GREAT EMPROR</span>
+                    <a href="https://inshal-index.github.io/schedule/index.html" target="_blank" rel="noopener noreferrer">Schedule source</a>
+                </div>
             </div>
         </footer>
     </main>

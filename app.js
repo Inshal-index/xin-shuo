@@ -49,8 +49,11 @@
         "On leave": document.getElementById("count-leave")
     };
     var refreshButton = document.getElementById("refresh-schedule");
-    var removeRowButton = document.getElementById("remove-row");
-    var removeColumnButton = document.getElementById("remove-column");
+    var endDayButton = document.getElementById("end-day");
+    var closedDays = [];
+    var activeDay = null;
+    var activeWeekKey = null;
+    var currentScheduleState = null;
     var hasSchedule = false;
     var isRefreshing = false;
     var currentLectures = null;
@@ -64,7 +67,7 @@
             }
 
             var state = JSON.parse(storedState);
-            var validState = state && state.version === 1 &&
+            var validState = state && (state.version === 1 || state.version === 2) &&
                 Number.isInteger(state.studentCount) && state.studentCount > 0 &&
                 Array.isArray(state.customColumns) &&
                 state.customColumns.every(function (label) {
@@ -82,7 +85,34 @@
                     return Array.isArray(row) && row.every(function (value) {
                         return typeof value === "string";
                     });
-                });
+                }) &&
+                (state.version === 1 || (
+                    (state.activeDay === null || days.indexOf(state.activeDay) !== -1) &&
+                    (state.activeWeekKey === null ||
+                        /^\d{4}-\d{2}-\d{2}$/.test(state.activeWeekKey)) &&
+                    Array.isArray(state.closedDays) &&
+                    state.closedDays.every(function (closedDay) {
+                        return closedDay && typeof closedDay === "object" &&
+                            days.indexOf(closedDay.day) !== -1 &&
+                            /^\d{4}-\d{2}-\d{2}$/.test(closedDay.weekKey) &&
+                            /^\d{4}-\d{2}-\d{2}$/.test(closedDay.date) &&
+                            Array.isArray(closedDay.lectures) &&
+                            closedDay.lectures.every(function (lecture) {
+                                return lecture && typeof lecture.key === "string" &&
+                                    typeof lecture.course === "string" &&
+                                    typeof lecture.time === "string";
+                            }) &&
+                            Array.isArray(closedDay.attendance) &&
+                            closedDay.attendance.every(function (row) {
+                                return row && typeof row === "object" &&
+                                    !Array.isArray(row) &&
+                                    Object.keys(row).every(function (key) {
+                                        return row[key] === "" ||
+                                            attendanceStatuses.indexOf(row[key]) !== -1;
+                                    });
+                            });
+                    })
+                ));
 
             if (!validState) {
                 throw new Error("Saved sheet data has an invalid format.");
@@ -92,6 +122,11 @@
             customColumns = state.customColumns;
             savedAttendance = state.attendance;
             savedExtraValues = state.extraValues;
+            if (state.version === 2) {
+                activeDay = state.activeDay;
+                activeWeekKey = state.activeWeekKey;
+                closedDays = state.closedDays;
+            }
             saveStatus.textContent = "Saved entries restored from this browser.";
         } catch (error) {
             saveStatus.textContent = "Could not load saved entries: " + error.message;
@@ -137,15 +172,20 @@
 
         try {
             window.localStorage.setItem(storageKey, JSON.stringify({
-                version: 1,
+                version: 2,
                 studentCount: studentCount,
                 customColumns: customColumns,
                 attendance: savedAttendance,
-                extraValues: savedExtraValues
+                extraValues: savedExtraValues,
+                activeDay: activeDay,
+                activeWeekKey: activeWeekKey,
+                closedDays: closedDays
             }));
             saveStatus.textContent = "Changes saved in this browser.";
+            return true;
         } catch (error) {
             saveStatus.textContent = "Could not save entries in this browser: " + error.message;
+            return false;
         }
     }
 
@@ -236,8 +276,6 @@
         gridCount.textContent =
             columnCount + (columnCount === 1 ? " column · " : " columns · ") +
             studentCount + (studentCount === 1 ? " student" : " students");
-        removeRowButton.disabled = studentCount === 1;
-        removeColumnButton.disabled = customColumns.length === 0;
     }
 
     function renderGridColumns() {
@@ -395,6 +433,34 @@
         }).format(new Date());
     }
 
+    function currentDateInChina() {
+        var dateParts = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Shanghai",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+        }).formatToParts(new Date());
+        var parts = {};
+        dateParts.forEach(function (part) {
+            parts[part.type] = part.value;
+        });
+        return parts.year + "-" + parts.month + "-" + parts.day;
+    }
+
+    function weekKeyForDate(dateKey) {
+        var parts = dateKey.split("-").map(Number);
+        var date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+        var daysSinceMonday = (date.getUTCDay() + 6) % 7;
+        date.setUTCDate(date.getUTCDate() - daysSinceMonday);
+        return date.toISOString().slice(0, 10);
+    }
+
+    function nextWeekKey(weekKey) {
+        var parts = weekKey.split("-").map(Number);
+        var date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + 7));
+        return date.toISOString().slice(0, 10);
+    }
+
     function currentTimeInChina() {
         return new Intl.DateTimeFormat("en-US", {
             timeZone: "Asia/Shanghai",
@@ -417,6 +483,46 @@
             });
         });
         return lectures;
+    }
+
+    function captureDaySnapshot() {
+        var attendance = Array.prototype.map.call(gridBody.rows, function (row) {
+            var rowAttendance = {};
+            Array.prototype.forEach.call(row.querySelectorAll(".lecture-cell"), function (cell) {
+                var select = cell.querySelector(".attendance-select");
+                if (select && cell.dataset.lectureKey) {
+                    rowAttendance[cell.dataset.lectureKey] = select.value;
+                }
+            });
+            return rowAttendance;
+        });
+
+        return {
+            day: activeDay,
+            date: currentDateInChina(),
+            weekKey: activeWeekKey,
+            lectures: (currentLectures || []).map(function (lecture) {
+                return {
+                    key: lecture.key,
+                    course: lecture.course,
+                    time: lecture.time
+                };
+            }),
+            attendance: attendance
+        };
+    }
+
+    function renderActiveDay() {
+        var dayIndex = days.indexOf(activeDay);
+        currentLectures = lecturesForToday(currentScheduleState, dayIndex, activeDay);
+        currentLectureMessage = "No lectures scheduled today.";
+        renderGridColumns();
+        scheduleStatus.className = "success";
+        scheduleStatus.textContent = activeDay + " · Week " + currentScheduleState.week_number +
+            " · " + currentLectures.length +
+            (currentLectures.length === 1 ? " lecture" : " lectures") +
+            " · Updated " + currentTimeInChina();
+        endDayButton.disabled = false;
     }
 
     async function refreshSchedule() {
@@ -456,19 +562,16 @@
             var state = result[0];
             validateScheduleState(state);
 
-            var day = currentDayInChina();
-            var dayIndex = days.indexOf(day);
-            var lectures = dayIndex < 0 ? [] : lecturesForToday(state, dayIndex, day);
-            currentLectures = lectures;
-            currentLectureMessage = "No lectures scheduled today.";
-            renderGridColumns();
+            currentScheduleState = state;
+            if (!activeDay) {
+                var today = currentDayInChina();
+                activeDay = days.indexOf(today) < 0 ? "Monday" : today;
+            }
+            if (!activeWeekKey) {
+                activeWeekKey = weekKeyForDate(currentDateInChina());
+            }
+            renderActiveDay();
             hasSchedule = true;
-            scheduleStatus.className = "success";
-            scheduleStatus.textContent = dayIndex < 0
-                ? day + " · Week " + state.week_number + " · No weekday lectures scheduled"
-                : day + " · Week " + state.week_number + " · " + lectures.length +
-                    (lectures.length === 1 ? " lecture" : " lectures") +
-                    " · Updated " + currentTimeInChina();
         } catch (error) {
             scheduleStatus.className = "error";
             scheduleStatus.textContent = hasSchedule
@@ -478,6 +581,7 @@
                 currentLectures = null;
                 currentLectureMessage = "Schedule unavailable.";
                 renderGridColumns();
+                endDayButton.disabled = true;
             }
         } finally {
             window.clearTimeout(timeout);
@@ -687,36 +791,81 @@
         return table;
     }());
 
-    function buildWorkbookBytes() {
+    function buildWeeklyWorkbookData() {
+        var activeSnapshot = hasSchedule && activeDay ? captureDaySnapshot() : null;
+        var activeHasAttendance = activeSnapshot && activeSnapshot.attendance.some(function (row) {
+            return Object.keys(row).some(function (key) {
+                return row[key] !== "";
+            });
+        });
+        var activeWeekHasClosedDays = closedDays.some(function (closedDay) {
+            return closedDay.weekKey === activeWeekKey;
+        });
+        var weekKey = activeWeekKey;
+        if (!activeWeekHasClosedDays && !activeHasAttendance && closedDays.length > 0) {
+            weekKey = closedDays[closedDays.length - 1].weekKey;
+        }
+
+        var snapshots = closedDays.filter(function (closedDay) {
+            return closedDay.weekKey === weekKey;
+        });
+        if (activeSnapshot && activeSnapshot.weekKey === weekKey &&
+            !snapshots.some(function (closedDay) {
+                return closedDay.day === activeSnapshot.day;
+            }) && (snapshots.length === 0 || activeHasAttendance)) {
+            snapshots.push(activeSnapshot);
+        }
+        snapshots.sort(function (left, right) {
+            return days.indexOf(left.day) - days.indexOf(right.day);
+        });
+
         var rows = [];
-        var tableRows = document.querySelectorAll(".grid tr");
-        Array.prototype.forEach.call(tableRows, function (row) {
-            var values = [];
-            var isHeader = row.parentElement === gridHeader;
-            Array.prototype.forEach.call(row.cells, function (cell) {
-                var select = cell.querySelector(".attendance-select");
-                var value = select ? select.value : (cell.innerText || cell.textContent || "");
-                var style = isHeader ? 1 : 3;
-                if (!isHeader && cell.cellIndex === 0) {
-                    style = 2;
-                } else if (select) {
-                    style = {
+        var header = [{ value: "Student", style: 1 }];
+        snapshots.forEach(function (snapshot) {
+            snapshot.lectures.forEach(function (lecture) {
+                header.push({
+                    value: snapshot.day + " · " + lecture.course + " · " + lecture.time,
+                    style: 1
+                });
+            });
+        });
+        if (header.length === 1) {
+            header.push({ value: "No attendance entries", style: 1 });
+        }
+        rows.push(header);
+
+        var totals = {
+            "Present": 0,
+            "Late": 0,
+            "Absent": 0,
+            "On leave": 0
+        };
+        for (var studentIndex = 0; studentIndex < studentCount; studentIndex += 1) {
+            var studentRow = [{
+                value: studentNames[studentIndex] || "Student " + (studentIndex + 1),
+                style: 2
+            }];
+            snapshots.forEach(function (snapshot) {
+                var studentAttendance = snapshot.attendance[studentIndex] || {};
+                snapshot.lectures.forEach(function (lecture) {
+                    var value = studentAttendance[lecture.key] || "";
+                    var style = {
                         "Present": 4,
                         "Late": 5,
                         "Absent": 6,
                         "On leave": 7
                     }[value] || 3;
-                }
-                values.push({
-                    value: value.replace(/\r\n/g, "\n").trim(),
-                    style: style
+                    if (Object.prototype.hasOwnProperty.call(totals, value)) {
+                        totals[value] += 1;
+                    }
+                    studentRow.push({ value: value, style: style });
                 });
             });
-            rows.push(values);
-        });
-        var filterRowCount = rows.length;
+            rows.push(studentRow);
+        }
+
         rows.push([{ value: "", style: 0 }]);
-        rows.push([{ value: "Attendance totals (by lecture entry)", style: 1 }]);
+        rows.push([{ value: "Weekly attendance totals (by lecture entry)", style: 1 }]);
         attendanceSummaryOrder.forEach(function (status) {
             var style = {
                 "Present": 4,
@@ -726,10 +875,15 @@
             }[status];
             rows.push([
                 { value: status, style: style },
-                { value: attendanceSummaryCounts[status].textContent, style: style }
+                { value: String(totals[status]), style: style }
             ]);
         });
 
+        return { rows: rows, weekKey: weekKey };
+    }
+
+    function buildWorkbookBytes(rows) {
+        var filterRowCount = studentCount + 1;
         var contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
@@ -765,28 +919,23 @@
     function downloadWorkbook() {
         saveStatus.textContent = "";
         try {
-            var bytes = buildWorkbookBytes();
+            var weeklyData = buildWeeklyWorkbookData();
+            var bytes = buildWorkbookBytes(weeklyData.rows);
             var blob = new Blob([bytes], {
                 type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             });
             var link = document.createElement("a");
-            var dateParts = new Intl.DateTimeFormat("en-CA", {
-                timeZone: "Asia/Shanghai",
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit"
-            }).format(new Date());
             var url = URL.createObjectURL(blob);
 
             link.href = url;
-            link.download = "student-attendance-" + dateParts + ".xlsx";
+            link.download = "student-attendance-week-of-" + weeklyData.weekKey + ".xlsx";
             document.body.appendChild(link);
             link.click();
             link.remove();
             window.setTimeout(function () {
                 URL.revokeObjectURL(url);
             }, 1000);
-            saveStatus.textContent = "Excel file downloaded.";
+            saveStatus.textContent = "Weekly Excel file downloaded.";
         } catch (error) {
             saveStatus.textContent = "Could not create the Excel file: " + error.message;
         }
@@ -806,37 +955,38 @@
         }
     });
 
-    document.getElementById("add-row").addEventListener("click", function () {
-        studentCount += 1;
-        gridBody.appendChild(createStudentRow(studentCount));
-        renderGridColumns();
-        saveSheetState();
-    });
-
-    removeRowButton.addEventListener("click", function () {
-        if (studentCount <= 1) {
+    endDayButton.addEventListener("click", function () {
+        if (!hasSchedule || !currentScheduleState || !activeDay) {
+            saveStatus.textContent = "The schedule must load before ending the day.";
             return;
         }
-        gridBody.deleteRow(-1);
-        studentCount -= 1;
-        updateDimensions();
-        saveSheetState();
-        updateAttendanceSummary();
-    });
 
-    document.getElementById("add-column").addEventListener("click", function () {
-        customColumns.push("Column " + (gridHeader.rows[0].cells.length + 1));
-        renderGridColumns();
-        saveSheetState();
-    });
+        var previousDay = activeDay;
+        var previousWeekKey = activeWeekKey;
+        var previousClosedDays = closedDays;
+        var snapshot = captureDaySnapshot();
+        closedDays = closedDays.filter(function (closedDay) {
+            return closedDay.day !== snapshot.day || closedDay.weekKey !== snapshot.weekKey;
+        });
+        closedDays.push(snapshot);
 
-    removeColumnButton.addEventListener("click", function () {
-        if (customColumns.length === 0) {
+        var nextDayIndex = (days.indexOf(activeDay) + 1) % days.length;
+        if (nextDayIndex === 0) {
+            activeWeekKey = nextWeekKey(activeWeekKey);
+        }
+        activeDay = days[nextDayIndex];
+        renderActiveDay();
+
+        if (!saveSheetState()) {
+            activeDay = previousDay;
+            activeWeekKey = previousWeekKey;
+            closedDays = previousClosedDays;
+            renderActiveDay();
             return;
         }
-        customColumns.pop();
-        renderGridColumns();
-        saveSheetState();
+
+        saveStatus.textContent = snapshot.day + " attendance saved. " +
+            activeDay + " is now open.";
     });
 
     refreshButton.addEventListener("click", refreshSchedule);
