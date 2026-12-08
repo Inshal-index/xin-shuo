@@ -53,6 +53,7 @@
     var closedDays = [];
     var activeDay = null;
     var activeWeekKey = null;
+    var legacyAttendanceAvailable = false;
     var currentScheduleState = null;
     var hasSchedule = false;
     var isRefreshing = false;
@@ -100,7 +101,9 @@
                             closedDay.lectures.every(function (lecture) {
                                 return lecture && typeof lecture.key === "string" &&
                                     typeof lecture.course === "string" &&
-                                    typeof lecture.time === "string";
+                                    typeof lecture.time === "string" &&
+                                    (typeof lecture.legacyKey === "undefined" ||
+                                        typeof lecture.legacyKey === "string");
                             }) &&
                             Array.isArray(closedDay.attendance) &&
                             closedDay.attendance.every(function (row) {
@@ -122,10 +125,20 @@
             customColumns = state.customColumns;
             savedAttendance = state.attendance;
             savedExtraValues = state.extraValues;
+            legacyAttendanceAvailable = state.attendance.some(function (row) {
+                return Object.keys(row).some(function (key) {
+                    return /^\d+\|(Monday|Tuesday|Wednesday|Thursday|Friday)\|/.test(key);
+                });
+            });
             if (state.version === 2) {
                 activeDay = state.activeDay;
                 activeWeekKey = state.activeWeekKey;
                 closedDays = state.closedDays;
+                if (activeWeekKey && closedDays.some(function (closedDay) {
+                    return closedDay.day === "Friday" && closedDay.weekKey < activeWeekKey;
+                })) {
+                    legacyAttendanceAvailable = false;
+                }
             }
             saveStatus.textContent = "Saved entries restored from this browser.";
         } catch (error) {
@@ -224,9 +237,10 @@
 
     function createAttendanceSelect(value, label) {
         var select = document.createElement("select");
+        var selectedStatus = value || "Present";
         select.className = "attendance-select";
         select.setAttribute("aria-label", label);
-        select.dataset.status = value || "";
+        select.dataset.status = selectedStatus;
         select.addEventListener("change", function () {
             select.dataset.status = select.value;
             saveSheetState();
@@ -246,7 +260,7 @@
             select.appendChild(option);
         });
 
-        select.value = value || "";
+        select.value = selectedStatus;
         return select;
     }
 
@@ -354,8 +368,11 @@
                 if (!lecture.placeholder) {
                     var attendanceValue = entry.lectureValues[lecture.key];
                     if (!Object.prototype.hasOwnProperty.call(entry.lectureValues, lecture.key) &&
-                        savedAttendance[rowIndex]) {
+                        legacyAttendanceAvailable && savedAttendance[rowIndex]) {
                         attendanceValue = savedAttendance[rowIndex][lecture.key];
+                        if (typeof attendanceValue === "undefined" && lecture.legacyKey) {
+                            attendanceValue = savedAttendance[rowIndex][lecture.legacyKey];
+                        }
                     }
                     cell.appendChild(createAttendanceSelect(
                         attendanceValue,
@@ -475,7 +492,10 @@
             period[dayIndex].forEach(function (lecture, lectureIndex) {
                 if (lecture.course.trim() && isScheduledForWeek(lecture.weeks, state.week_number)) {
                     lectures.push({
-                        key: state.week_number + "|" + day + "|" + periodIndex + "|" + lectureIndex + "|" + lecture.course,
+                        key: activeWeekKey + "|" + state.week_number + "|" + day + "|" +
+                            periodIndex + "|" + lectureIndex + "|" + lecture.course,
+                        legacyKey: state.week_number + "|" + day + "|" + periodIndex + "|" +
+                            lectureIndex + "|" + lecture.course,
                         time: lectureTimes[periodIndex],
                         course: lecture.course.trim()
                     });
@@ -504,6 +524,7 @@
             lectures: (currentLectures || []).map(function (lecture) {
                 return {
                     key: lecture.key,
+                    legacyKey: lecture.legacyKey || "",
                     course: lecture.course,
                     time: lecture.time
                 };
@@ -801,8 +822,15 @@
         var activeWeekHasClosedDays = closedDays.some(function (closedDay) {
             return closedDay.weekKey === activeWeekKey;
         });
-        var weekKey = activeWeekKey;
-        if (!activeWeekHasClosedDays && !activeHasAttendance && closedDays.length > 0) {
+        var latestCompletedWeekKey = null;
+        closedDays.forEach(function (closedDay) {
+            if (closedDay.day === "Friday") {
+                latestCompletedWeekKey = closedDay.weekKey;
+            }
+        });
+        var weekKey = latestCompletedWeekKey || activeWeekKey;
+        if (!latestCompletedWeekKey && !activeWeekHasClosedDays &&
+            !activeHasAttendance && closedDays.length > 0) {
             weekKey = closedDays[closedDays.length - 1].weekKey;
         }
 
@@ -879,7 +907,11 @@
             ]);
         });
 
-        return { rows: rows, weekKey: weekKey };
+        return {
+            rows: rows,
+            weekKey: weekKey,
+            weekEnded: !!latestCompletedWeekKey && latestCompletedWeekKey === weekKey
+        };
     }
 
     function buildWorkbookBytes(rows) {
@@ -916,6 +948,43 @@
         ]);
     }
 
+    function resetDownloadedWeek(weekKey) {
+        var archivedDays = closedDays.filter(function (closedDay) {
+            return closedDay.weekKey === weekKey;
+        });
+        var lectureKeys = {};
+        archivedDays.forEach(function (closedDay) {
+            closedDay.lectures.forEach(function (lecture) {
+                lectureKeys[lecture.key] = true;
+                if (lecture.legacyKey) {
+                    lectureKeys[lecture.legacyKey] = true;
+                }
+            });
+        });
+
+        var previousClosedDays = closedDays;
+        var previousAttendance = savedAttendance;
+        closedDays = closedDays.filter(function (closedDay) {
+            return closedDay.weekKey !== weekKey;
+        });
+        savedAttendance = savedAttendance.map(function (row) {
+            var remaining = {};
+            Object.keys(row).forEach(function (key) {
+                if (!lectureKeys[key]) {
+                    remaining[key] = row[key];
+                }
+            });
+            return remaining;
+        });
+
+        if (!saveSheetState()) {
+            closedDays = previousClosedDays;
+            savedAttendance = previousAttendance;
+            return false;
+        }
+        return true;
+    }
+
     function downloadWorkbook() {
         saveStatus.textContent = "";
         try {
@@ -935,7 +1004,16 @@
             window.setTimeout(function () {
                 URL.revokeObjectURL(url);
             }, 1000);
-            saveStatus.textContent = "Weekly Excel file downloaded.";
+            if (weeklyData.weekEnded) {
+                if (resetDownloadedWeek(weeklyData.weekKey)) {
+                    saveStatus.textContent = "Weekly Excel file downloaded. The completed week has been reset.";
+                } else {
+                    saveStatus.textContent = "Weekly Excel file downloaded, but the completed week could not be reset. " +
+                        saveStatus.textContent;
+                }
+            } else {
+                saveStatus.textContent = "Weekly Excel file downloaded.";
+            }
         } catch (error) {
             saveStatus.textContent = "Could not create the Excel file: " + error.message;
         }
@@ -963,6 +1041,7 @@
 
         var previousDay = activeDay;
         var previousWeekKey = activeWeekKey;
+        var previousLegacyAttendanceAvailable = legacyAttendanceAvailable;
         var previousClosedDays = closedDays;
         var snapshot = captureDaySnapshot();
         closedDays = closedDays.filter(function (closedDay) {
@@ -973,6 +1052,7 @@
         var nextDayIndex = (days.indexOf(activeDay) + 1) % days.length;
         if (nextDayIndex === 0) {
             activeWeekKey = nextWeekKey(activeWeekKey);
+            legacyAttendanceAvailable = false;
         }
         activeDay = days[nextDayIndex];
         renderActiveDay();
@@ -980,6 +1060,7 @@
         if (!saveSheetState()) {
             activeDay = previousDay;
             activeWeekKey = previousWeekKey;
+            legacyAttendanceAvailable = previousLegacyAttendanceAvailable;
             closedDays = previousClosedDays;
             renderActiveDay();
             return;
