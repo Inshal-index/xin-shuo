@@ -638,7 +638,7 @@
     }
 
     function updateDayNavigationControls() {
-        endDayButton.disabled = isViewingPreviousDay;
+        endDayButton.disabled = false;
         saveSheetButton.disabled = false;
         previousDayButton.textContent = isViewingPreviousDay && viewingDay === "Monday"
             ? "Current day"
@@ -1172,7 +1172,7 @@
 
     endDayButton.addEventListener("click", function () {
         if (isViewingPreviousDay) {
-            return;
+            renderActiveDay();
         }
         if (!hasSchedule || !currentScheduleState || !activeDay) {
             saveStatus.textContent = "The schedule must load before ending the day.";
