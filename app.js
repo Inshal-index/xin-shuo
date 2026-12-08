@@ -422,13 +422,18 @@
                         : entry.studentCell.textContent + ", " + lecture.course + " attendance"
                 );
                 if (!lecture.placeholder) {
-                    var attendanceValue = entry.lectureValues[lecture.key];
-                    if (!Object.prototype.hasOwnProperty.call(entry.lectureValues, lecture.key) &&
-                        legacyAttendanceAvailable && savedAttendance[rowIndex]) {
-                        attendanceValue = savedAttendance[rowIndex][lecture.key];
-                        if (typeof attendanceValue === "undefined" && lecture.legacyKey) {
-                            attendanceValue = savedAttendance[rowIndex][lecture.legacyKey];
-                        }
+                    var attendanceValue;
+                    var savedRow = savedAttendance[rowIndex];
+                    if (savedRow &&
+                        Object.prototype.hasOwnProperty.call(savedRow, lecture.key)) {
+                        attendanceValue = savedRow[lecture.key];
+                    } else if (Object.prototype.hasOwnProperty.call(
+                        entry.lectureValues,
+                        lecture.key
+                    )) {
+                        attendanceValue = entry.lectureValues[lecture.key];
+                    } else if (legacyAttendanceAvailable && savedRow && lecture.legacyKey) {
+                        attendanceValue = savedRow[lecture.legacyKey];
                     }
                     cell.appendChild(createAttendanceSelect(
                         attendanceValue,
