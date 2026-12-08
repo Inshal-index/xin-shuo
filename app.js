@@ -50,12 +50,17 @@
     };
     var refreshButton = document.getElementById("refresh-schedule");
     var endDayButton = document.getElementById("end-day");
+    var previousDayButton = document.getElementById("previous-day");
+    var saveSheetButton = document.getElementById("save-sheet");
     var weekEndDialog = document.getElementById("week-end-dialog");
     var downloadBeforeResetButton = document.getElementById("download-before-reset");
     var confirmWeekResetButton = document.getElementById("confirm-week-reset");
     var closedDays = [];
     var activeDay = null;
     var activeWeekKey = null;
+    var isViewingPreviousDay = false;
+    var viewingDay = null;
+    var viewingWeekKey = null;
     var legacyAttendanceAvailable = false;
     var currentScheduleState = null;
     var hasSchedule = false;
@@ -185,6 +190,51 @@
         );
         savedAttendance = attendance;
         savedExtraValues = extraValues;
+        var closedDaysForSave = closedDays;
+
+        if (isViewingPreviousDay) {
+            var existingSnapshotIndex = -1;
+            for (var snapshotIndex = 0; snapshotIndex < closedDays.length; snapshotIndex += 1) {
+                if (closedDays[snapshotIndex].day === viewingDay &&
+                    closedDays[snapshotIndex].weekKey === viewingWeekKey) {
+                    existingSnapshotIndex = snapshotIndex;
+                    break;
+                }
+            }
+
+            var lectures = (currentLectures || []).map(function (lecture) {
+                return {
+                    key: lecture.key,
+                    legacyKey: lecture.legacyKey || "",
+                    course: lecture.course,
+                    time: lecture.time
+                };
+            });
+            var existingSnapshot = existingSnapshotIndex < 0
+                ? null
+                : closedDays[existingSnapshotIndex];
+            var attendanceSnapshot = attendance.map(function (row) {
+                var rowValues = {};
+                lectures.forEach(function (lecture) {
+                    rowValues[lecture.key] = row[lecture.key] || "";
+                });
+                return rowValues;
+            });
+            var updatedSnapshot = {
+                day: viewingDay,
+                date: existingSnapshot ? existingSnapshot.date : currentDateInChina(),
+                weekKey: viewingWeekKey,
+                lectures: lectures,
+                attendance: attendanceSnapshot
+            };
+
+            closedDaysForSave = closedDays.slice();
+            if (existingSnapshotIndex < 0) {
+                closedDaysForSave.push(updatedSnapshot);
+            } else {
+                closedDaysForSave[existingSnapshotIndex] = updatedSnapshot;
+            }
+        }
 
         try {
             window.localStorage.setItem(storageKey, JSON.stringify({
@@ -195,9 +245,12 @@
                 extraValues: savedExtraValues,
                 activeDay: activeDay,
                 activeWeekKey: activeWeekKey,
-                closedDays: closedDays
+                closedDays: closedDaysForSave
             }));
-            saveStatus.textContent = "Changes saved in this browser.";
+            closedDays = closedDaysForSave;
+            saveStatus.textContent = isViewingPreviousDay
+                ? "Previous day's changes saved in this browser."
+                : "Changes saved in this browser.";
             return true;
         } catch (error) {
             saveStatus.textContent = "Could not save entries in this browser: " + error.message;
@@ -489,13 +542,14 @@
         }).format(new Date());
     }
 
-    function lecturesForToday(state, dayIndex, day) {
+    function lecturesForToday(state, dayIndex, day, weekKey) {
         var lectures = [];
+        var attendanceWeekKey = weekKey || activeWeekKey;
         state.schedule.forEach(function (period, periodIndex) {
             period[dayIndex].forEach(function (lecture, lectureIndex) {
                 if (lecture.course.trim() && isScheduledForWeek(lecture.weeks, state.week_number)) {
                     lectures.push({
-                        key: activeWeekKey + "|" + state.week_number + "|" + day + "|" +
+                        key: attendanceWeekKey + "|" + state.week_number + "|" + day + "|" +
                             periodIndex + "|" + lectureIndex + "|" + lecture.course,
                         legacyKey: state.week_number + "|" + day + "|" + periodIndex + "|" +
                             lectureIndex + "|" + lecture.course,
@@ -536,7 +590,41 @@
         };
     }
 
+    function captureSavedDaySnapshot(day, weekKey, lectures) {
+        var attendance = [];
+        for (var rowIndex = 0; rowIndex < studentCount; rowIndex += 1) {
+            var savedRow = savedAttendance[rowIndex] || {};
+            var rowAttendance = {};
+            lectures.forEach(function (lecture) {
+                var value = savedRow[lecture.key];
+                if (typeof value === "undefined" && legacyAttendanceAvailable) {
+                    value = savedRow[lecture.legacyKey];
+                }
+                rowAttendance[lecture.key] = value || "Present";
+            });
+            attendance.push(rowAttendance);
+        }
+
+        return {
+            day: day,
+            date: currentDateInChina(),
+            weekKey: weekKey,
+            lectures: lectures.map(function (lecture) {
+                return {
+                    key: lecture.key,
+                    legacyKey: lecture.legacyKey || "",
+                    course: lecture.course,
+                    time: lecture.time
+                };
+            }),
+            attendance: attendance
+        };
+    }
+
     function renderActiveDay() {
+        isViewingPreviousDay = false;
+        viewingDay = null;
+        viewingWeekKey = null;
         var dayIndex = days.indexOf(activeDay);
         currentLectures = lecturesForToday(currentScheduleState, dayIndex, activeDay);
         currentLectureMessage = "No lectures scheduled today.";
@@ -546,7 +634,58 @@
             " · " + currentLectures.length +
             (currentLectures.length === 1 ? " lecture" : " lectures") +
             " · Updated " + currentTimeInChina();
-        endDayButton.disabled = false;
+        updateDayNavigationControls();
+    }
+
+    function updateDayNavigationControls() {
+        endDayButton.disabled = isViewingPreviousDay;
+        saveSheetButton.disabled = false;
+        previousDayButton.textContent = isViewingPreviousDay && viewingDay === "Monday"
+            ? "Current day"
+            : "Previous day";
+        previousDayButton.setAttribute(
+            "aria-label",
+            isViewingPreviousDay && viewingDay === "Monday"
+                ? "Return to the current day"
+                : "View the previous day"
+        );
+        previousDayButton.disabled = !isViewingPreviousDay && days.indexOf(activeDay) === 0;
+    }
+
+    function renderPreviousDayView() {
+        currentLectures = lecturesForToday(
+            currentScheduleState,
+            days.indexOf(viewingDay),
+            viewingDay,
+            viewingWeekKey
+        );
+        currentLectureMessage = "No lectures scheduled on the previous day.";
+        renderGridColumns();
+        scheduleStatus.className = "success";
+        scheduleStatus.textContent = viewingDay + " · Week " + currentScheduleState.week_number +
+            " · Previous day (editable)";
+        updateDayNavigationControls();
+    }
+
+    function viewPreviousDay() {
+        if (isViewingPreviousDay && viewingDay === "Monday") {
+            renderActiveDay();
+            return;
+        }
+
+        if (isViewingPreviousDay) {
+            viewingDay = days[days.indexOf(viewingDay) - 1];
+        } else {
+            var activeDayIndex = days.indexOf(activeDay);
+            if (activeDayIndex <= 0) {
+                return;
+            }
+            viewingDay = days[activeDayIndex - 1];
+            viewingWeekKey = activeWeekKey;
+        }
+
+        isViewingPreviousDay = true;
+        renderPreviousDayView();
     }
 
     async function refreshSchedule() {
@@ -594,7 +733,11 @@
             if (!activeWeekKey) {
                 activeWeekKey = weekKeyForDate(currentDateInChina());
             }
-            renderActiveDay();
+            if (isViewingPreviousDay && viewingDay) {
+                renderPreviousDayView();
+            } else {
+                renderActiveDay();
+            }
             hasSchedule = true;
         } catch (error) {
             scheduleStatus.className = "error";
@@ -816,7 +959,21 @@
     }());
 
     function buildWeeklyWorkbookData() {
-        var activeSnapshot = hasSchedule && activeDay ? captureDaySnapshot() : null;
+        var activeSnapshot = null;
+        if (hasSchedule && activeDay) {
+            activeSnapshot = isViewingPreviousDay
+                ? captureSavedDaySnapshot(
+                    activeDay,
+                    activeWeekKey,
+                    lecturesForToday(
+                        currentScheduleState,
+                        days.indexOf(activeDay),
+                        activeDay,
+                        activeWeekKey
+                    )
+                )
+                : captureDaySnapshot();
+        }
         var activeHasAttendance = activeSnapshot && activeSnapshot.attendance.some(function (row) {
             return Object.keys(row).some(function (key) {
                 return row[key] !== "";
@@ -1014,6 +1171,9 @@
     });
 
     endDayButton.addEventListener("click", function () {
+        if (isViewingPreviousDay) {
+            return;
+        }
         if (!hasSchedule || !currentScheduleState || !activeDay) {
             saveStatus.textContent = "The schedule must load before ending the day.";
             return;
@@ -1051,6 +1211,8 @@
             activeDay + " is now open.";
     });
 
+    previousDayButton.addEventListener("click", viewPreviousDay);
+
     downloadBeforeResetButton.addEventListener("click", function () {
         weekEndDialog.close();
         downloadWorkbook();
@@ -1063,7 +1225,7 @@
     });
 
     refreshButton.addEventListener("click", refreshSchedule);
-    document.getElementById("save-sheet").addEventListener("click", downloadWorkbook);
+    saveSheetButton.addEventListener("click", downloadWorkbook);
 
     refreshSchedule();
     window.setInterval(refreshSchedule, 15 * 60 * 1000);

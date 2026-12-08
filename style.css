@@ -111,6 +111,28 @@ button {
     background: #20643f;
 }
 
+.end-day-button {
+    border-color: #28774c;
+    background: #28774c;
+    color: #fff;
+}
+
+.end-day-button:hover:not(:disabled) {
+    border-color: #20643f;
+    background: #20643f;
+}
+
+.previous-day-button {
+    border-color: #2563a6;
+    background: #eaf3ff;
+    color: #1d4f82;
+}
+
+.previous-day-button:hover:not(:disabled) {
+    border-color: #9abce2;
+    background: #dcecff;
+}
+
 .week-end-dialog {
     width: min(440px, calc(100vw - 32px));
     padding: 22px;
