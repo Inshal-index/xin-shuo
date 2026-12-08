@@ -50,6 +50,9 @@
     };
     var refreshButton = document.getElementById("refresh-schedule");
     var endDayButton = document.getElementById("end-day");
+    var weekEndDialog = document.getElementById("week-end-dialog");
+    var downloadBeforeResetButton = document.getElementById("download-before-reset");
+    var confirmWeekResetButton = document.getElementById("confirm-week-reset");
     var closedDays = [];
     var activeDay = null;
     var activeWeekKey = null;
@@ -822,15 +825,8 @@
         var activeWeekHasClosedDays = closedDays.some(function (closedDay) {
             return closedDay.weekKey === activeWeekKey;
         });
-        var latestCompletedWeekKey = null;
-        closedDays.forEach(function (closedDay) {
-            if (closedDay.day === "Friday") {
-                latestCompletedWeekKey = closedDay.weekKey;
-            }
-        });
-        var weekKey = latestCompletedWeekKey || activeWeekKey;
-        if (!latestCompletedWeekKey && !activeWeekHasClosedDays &&
-            !activeHasAttendance && closedDays.length > 0) {
+        var weekKey = activeWeekKey;
+        if (!activeWeekHasClosedDays && !activeHasAttendance && closedDays.length > 0) {
             weekKey = closedDays[closedDays.length - 1].weekKey;
         }
 
@@ -907,11 +903,7 @@
             ]);
         });
 
-        return {
-            rows: rows,
-            weekKey: weekKey,
-            weekEnded: !!latestCompletedWeekKey && latestCompletedWeekKey === weekKey
-        };
+        return { rows: rows, weekKey: weekKey };
     }
 
     function buildWorkbookBytes(rows) {
@@ -948,40 +940,37 @@
         ]);
     }
 
-    function resetDownloadedWeek(weekKey) {
-        var archivedDays = closedDays.filter(function (closedDay) {
-            return closedDay.weekKey === weekKey;
-        });
-        var lectureKeys = {};
-        archivedDays.forEach(function (closedDay) {
-            closedDay.lectures.forEach(function (lecture) {
-                lectureKeys[lecture.key] = true;
-                if (lecture.legacyKey) {
-                    lectureKeys[lecture.legacyKey] = true;
-                }
-            });
-        });
-
+    function resetWeekAfterBackup() {
+        var previousDay = activeDay;
+        var previousWeekKey = activeWeekKey;
         var previousClosedDays = closedDays;
         var previousAttendance = savedAttendance;
-        closedDays = closedDays.filter(function (closedDay) {
-            return closedDay.weekKey !== weekKey;
-        });
-        savedAttendance = savedAttendance.map(function (row) {
-            var remaining = {};
-            Object.keys(row).forEach(function (key) {
-                if (!lectureKeys[key]) {
-                    remaining[key] = row[key];
-                }
-            });
-            return remaining;
-        });
+        var previousCustomColumns = customColumns;
+        var previousExtraValues = savedExtraValues;
+        var previousLegacyAttendanceAvailable = legacyAttendanceAvailable;
+
+        activeDay = "Monday";
+        activeWeekKey = nextWeekKey(activeWeekKey);
+        closedDays = [];
+        savedAttendance = [];
+        customColumns = [];
+        savedExtraValues = [];
+        legacyAttendanceAvailable = false;
+        renderActiveDay();
 
         if (!saveSheetState()) {
+            activeDay = previousDay;
+            activeWeekKey = previousWeekKey;
             closedDays = previousClosedDays;
             savedAttendance = previousAttendance;
+            customColumns = previousCustomColumns;
+            savedExtraValues = previousExtraValues;
+            legacyAttendanceAvailable = previousLegacyAttendanceAvailable;
+            renderActiveDay();
             return false;
         }
+
+        saveStatus.textContent = "Attendance reset to Present defaults. Monday is now open.";
         return true;
     }
 
@@ -1004,16 +993,7 @@
             window.setTimeout(function () {
                 URL.revokeObjectURL(url);
             }, 1000);
-            if (weeklyData.weekEnded) {
-                if (resetDownloadedWeek(weeklyData.weekKey)) {
-                    saveStatus.textContent = "Weekly Excel file downloaded. The completed week has been reset.";
-                } else {
-                    saveStatus.textContent = "Weekly Excel file downloaded, but the completed week could not be reset. " +
-                        saveStatus.textContent;
-                }
-            } else {
-                saveStatus.textContent = "Weekly Excel file downloaded.";
-            }
+            saveStatus.textContent = "Weekly Excel file downloaded.";
         } catch (error) {
             saveStatus.textContent = "Could not create the Excel file: " + error.message;
         }
@@ -1039,6 +1019,11 @@
             return;
         }
 
+        if (activeDay === "Friday") {
+            weekEndDialog.showModal();
+            return;
+        }
+
         var previousDay = activeDay;
         var previousWeekKey = activeWeekKey;
         var previousLegacyAttendanceAvailable = legacyAttendanceAvailable;
@@ -1050,10 +1035,6 @@
         closedDays.push(snapshot);
 
         var nextDayIndex = (days.indexOf(activeDay) + 1) % days.length;
-        if (nextDayIndex === 0) {
-            activeWeekKey = nextWeekKey(activeWeekKey);
-            legacyAttendanceAvailable = false;
-        }
         activeDay = days[nextDayIndex];
         renderActiveDay();
 
@@ -1068,6 +1049,17 @@
 
         saveStatus.textContent = snapshot.day + " attendance saved. " +
             activeDay + " is now open.";
+    });
+
+    downloadBeforeResetButton.addEventListener("click", function () {
+        weekEndDialog.close();
+        downloadWorkbook();
+    });
+
+    confirmWeekResetButton.addEventListener("click", function () {
+        if (resetWeekAfterBackup()) {
+            weekEndDialog.close();
+        }
     });
 
     refreshButton.addEventListener("click", refreshSchedule);

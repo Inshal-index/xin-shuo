@@ -20,6 +20,15 @@
             </div>
         </header>
 
+        <dialog class="week-end-dialog" id="week-end-dialog" aria-labelledby="week-end-title" aria-describedby="week-end-message">
+            <h2 id="week-end-title">Back up this week's attendance</h2>
+            <p id="week-end-message">If you have not downloaded this week's spreadsheet, your attendance changes will be lost when you reset the week.</p>
+            <div class="week-end-dialog-actions">
+                <button class="action-button" id="download-before-reset" type="button">Let me download</button>
+                <button class="action-button confirm-reset-button" id="confirm-week-reset" type="button">I've backed up</button>
+            </div>
+        </dialog>
+
         <section class="grid-container" aria-label="Student attendance sheet">
             <table class="grid" aria-label="Editable student attendance grid">
                 <thead id="grid-header"></thead>

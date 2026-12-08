@@ -111,6 +111,50 @@ button {
     background: #20643f;
 }
 
+.week-end-dialog {
+    width: min(440px, calc(100vw - 32px));
+    padding: 22px;
+    border: 1px solid #dfe3df;
+    border-radius: 12px;
+    color: #242824;
+    box-shadow: 0 16px 48px rgba(25, 45, 30, 0.22);
+}
+
+.week-end-dialog::backdrop {
+    background: rgba(25, 35, 28, 0.42);
+}
+
+.week-end-dialog h2 {
+    margin: 0;
+    color: #203d2a;
+    font-size: 17px;
+}
+
+.week-end-dialog p {
+    margin: 10px 0 18px;
+    color: #59645c;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.week-end-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.confirm-reset-button {
+    border-color: #b8423c;
+    background: #b8423c;
+    color: #fff;
+}
+
+.confirm-reset-button:hover:not(:disabled) {
+    border-color: #9e3631;
+    background: #9e3631;
+}
+
 .grid-container {
     flex: 1;
     overflow: auto;
